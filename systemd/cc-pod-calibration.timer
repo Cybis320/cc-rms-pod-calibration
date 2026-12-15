@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily pod calibration after the night's processing
+
+[Timer]
+# Nightly processing finishes around 14:00 UTC; run well after it and before the 19:00 restart
+OnCalendar=*-*-* 16:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

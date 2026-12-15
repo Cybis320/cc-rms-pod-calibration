@@ -1,0 +1,11 @@
+[Unit]
+Description=Pod calibration: ingest last night's archived RMS products and refit camera efficiencies and population indices
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ops
+WorkingDirectory=/home/ops/source/CC_Utils/pod_calibration
+ExecStart=/home/ops/vRMS/bin/python -m podcal run
+Nice=10
+IOSchedulingClass=idle

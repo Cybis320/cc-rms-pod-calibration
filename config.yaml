@@ -1,0 +1,18 @@
+# Pod calibration settings (see README.md)
+store_dir: ~/RMS_data/pod_calibration
+rms_dir: ~/source/RMS
+min_night: "20261213"          # first night whose products are usable (current star settings from 20261214;
+                               # 20261213 kept for the Geminid peak, its zero-point shift is absorbed per night)
+window_nights: 30
+bin_minutes: 30
+sporadic_height_km: 95
+min_shower_meteors: 20
+efficiency_prior: 0.15
+free_efficiency: [US005B]      # defocused: no prior on its efficiency
+stations:
+  - {id: US005A, config_dir: ~/source/Stations/US005A, data_dir: ~/RMS_data/US005A}
+  - {id: US005B, config_dir: ~/source/Stations/US005B, data_dir: ~/RMS_data/US005B}
+  - {id: US005C, config_dir: ~/source/Stations/US005C, data_dir: ~/RMS_data/US005C}
+  - {id: US005D, config_dir: ~/source/Stations/US005D, data_dir: ~/RMS_data/US005D}
+  - {id: US005E, config_dir: ~/source/Stations/US005E, data_dir: ~/RMS_data/US005E}
+  - {id: US005F, config_dir: ~/source/Stations/US005F, data_dir: ~/RMS_data/US005F}
