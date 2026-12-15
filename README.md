@@ -1,6 +1,7 @@
 # cc-rms-pod-calibration
 
-Daily self-calibration of a pod of co-located RMS cameras (US005A-F) from the meteors themselves:
+Daily self-calibration of a pod of co-located [RMS](https://github.com/CroatianMeteorNetwork/RMS) cameras
+from the meteors themselves:
 
 - **camera efficiencies**: one factor per camera, shared by all nights and meteor classes, so camera-to-camera
   differences the sensitivity maps miss (focus, photometry, detection) become visible and correctable;
@@ -10,6 +11,28 @@ Daily self-calibration of a pod of co-located RMS cameras (US005A-F) from the me
 
 It lives outside RMS because the RMS checkout is reset to its branch every day at 19:00 UTC. It only reads
 RMS's archived night products and imports RMS's readers from `~/source/RMS`.
+
+## Install
+
+On the station computer, as the user that runs RMS:
+
+    curl -fsSL https://raw.githubusercontent.com/Cybis320/cc-rms-pod-calibration/main/install.sh | bash
+
+It clones or updates `~/source/CC_Utils/pod_calibration`, checks the RMS environment, writes `config.yaml`
+on the first run from the stations it finds in `~/source/Stations/*/.config`, and installs a daily systemd
+timer (16:30 UTC, asks for sudo). Re-run it any time to update. Overrides: `CC_VENV` (default `~/vRMS`),
+`CC_RMS_DIR` (`~/source/RMS`), `CC_STATIONS_DIR` (`~/source/Stations`), `CC_NO_SYSTEMD=1` (no timer),
+`CC_DEST`, `CC_BRANCH`.
+
+After the first install, review `config.yaml`:
+
+- `min_night`: the first night processed with the detection settings all cameras still use;
+- `free_efficiency`: cameras with a known problem (out of focus...), which get no efficiency prior.
+
+It needs the RMS flux products in the night archives (`flux_time_intervals.json`,
+`platepars_flux_recalibrated.json`, `flux_sensor_characterization.json`, `flux_col_areas_*.json`) and a
+camera sensitivity map per station (`<data_dir>/<station>_sensitivity_map.json`), as produced by an RMS
+branch with the sensitivity-map flux code.
 
 ## Model
 
@@ -37,16 +60,13 @@ comes from the spread of limiting magnitudes, within and across cameras. `ln eps
     ~/vRMS/bin/python -m podcal fit [--night YYYYMMDD]   # window ending at that night
     ~/vRMS/bin/python -m podcal status
 
-Settings are in `config.yaml` (stations, store folder, first usable night, window length, priors).
+Settings are in `config.yaml` (stations, store folder, first usable night, window length, priors);
+`python -m podcal discover` rewrites it from the station folders.
 
 Output, under `store_dir` (default `~/RMS_data/pod_calibration`):
 
 - `nights/<station>/<night>.npz`: cells and sporadic speed samples per station-night;
 - `pod_calibration.json`: the latest fit (efficiencies, r per class, checks); `fits/fit_<night>.json`: history.
-
-## Install the daily run
-
-    sudo ./install.sh     # cc-pod-calibration.timer, 16:30 UTC daily, runs as ops
 
 ## Notes
 

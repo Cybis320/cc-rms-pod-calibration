@@ -3,3 +3,4 @@ __pycache__/
 *.tmp
 *.tmp.npz
 .pytest_cache/
+config.yaml

@@ -38,6 +38,30 @@ def cmdIngest(settings, force=False, night=None):
     return done
 
 
+def discover(stations_dir, rms_dir, out_path, example_path):
+    """ Write config.yaml from the example, listing every station folder with an RMS .config. """
+    import glob, os, re
+    rows = []
+    for cfg_path in sorted(glob.glob(os.path.join(os.path.expanduser(stations_dir), "*", ".config"))):
+        txt = open(cfg_path, errors="replace").read()
+        sid = re.search(r"^stationID\s*:\s*(\S+)", txt, re.M)
+        dd = re.search(r"^data_dir\s*:\s*(\S+)", txt, re.M)
+        if not sid:
+            continue
+        sid = sid.group(1)
+        data_dir = os.path.expanduser(dd.group(1)) if dd else os.path.expanduser(f"~/RMS_data/{sid}")
+        if not os.path.isabs(data_dir):
+            data_dir = os.path.join(os.path.expanduser("~"), data_dir)
+        rows.append(f"  - {{id: {sid}, config_dir: {os.path.dirname(cfg_path)}, data_dir: {data_dir}}}")
+    txt = open(example_path).read()
+    txt = re.sub(r"^rms_dir:.*$", f"rms_dir: {rms_dir}", txt, flags=re.M)
+    txt = re.sub(r"^stations: \[\]\n(#.*\n?)*", "stations:\n" + "\n".join(rows) + "\n", txt, flags=re.M) if rows else txt
+    with open(out_path, "w") as f:
+        f.write(txt)
+    print(f"{out_path}: {len(rows)} station(s): " + ", ".join(r.split(",")[0].split()[-1] for r in rows))
+    return len(rows)
+
+
 def summary(out):
     if out is None:
         return "no nights in the store"
@@ -57,13 +81,20 @@ def summary(out):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="podcal")
-    ap.add_argument("command", choices=["run", "ingest", "fit", "status"])
+    ap.add_argument("command", choices=["run", "ingest", "fit", "status", "discover"])
+    ap.add_argument("--stations-dir", default="~/source/Stations", help="discover: station config folders")
+    ap.add_argument("--rms-dir", default="~/source/RMS", help="discover: RMS checkout")
     ap.add_argument("--config")
     ap.add_argument("--force", action="store_true", help="re-ingest nights already in the store")
     ap.add_argument("--night", help="only this night (YYYYMMDD) for ingest; last night of the window for fit")
     a = ap.parse_args(argv)
     h = logging.StreamHandler(sys.stdout); h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(h); log.setLevel(logging.INFO); log.propagate = False
+    if a.command == "discover":
+        import os
+        out = a.config or os.path.join(cfg.HERE, "config.yaml")
+        discover(a.stations_dir, a.rms_dir, out, os.path.join(cfg.HERE, "config.example.yaml"))
+        return
     settings = cfg.load(a.config)
     if a.command in ("run", "ingest"):
         n = cmdIngest(settings, a.force, a.night if a.command == "ingest" else None)

@@ -1,0 +1,16 @@
+# Pod calibration settings. The installer writes config.yaml from this file with the stations it finds
+# (python -m podcal discover); edit config.yaml afterwards. config.yaml is not tracked by git.
+store_dir: ~/RMS_data/pod_calibration
+rms_dir: ~/source/RMS
+# First night whose products are comparable (same detection settings on all cameras). Nights before it are
+# ignored; reprocess them and re-ingest with --force to include them.
+min_night: "20000101"
+window_nights: 30
+bin_minutes: 30
+sporadic_height_km: 95
+min_shower_meteors: 20
+efficiency_prior: 0.15
+# Cameras with a known problem (e.g. out of focus): no prior on their efficiency
+free_efficiency: []
+stations: []
+#  - {id: XX0001, config_dir: ~/source/Stations/XX0001, data_dir: ~/RMS_data/XX0001}
