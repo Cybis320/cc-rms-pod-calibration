@@ -52,6 +52,12 @@ Every archived station-night becomes cells (meteor class x 30-min bin x sky bloc
 comes from the spread of limiting magnitudes, within and across cameras. `ln eps` has a N(0, 0.15) prior
 (cameras listed in `free_efficiency` have none) and the prior cameras' mean is fixed at 0.
 
+Each cell LM also gets the meteor-vs-star noise term that `Utils/Flux.py` applies (`RMS.MeteorNoise`):
+`clip(noise_raw + c0, +-1.5)`, where `noise_raw` is measured per 30-min bin from a few of the bin's FFs against
+the sensitivity map's star gate reference. The FFs are looked up in the archived night and in CapturedFiles;
+bins with none left on disk take the camera's median over the window. Without the term, cameras whose
+sensor noise lets stars go deeper than meteors (darker skies, less fixed-pattern noise) read low.
+
 ## Use
 
     cd ~/source/CC_Utils/pod_calibration

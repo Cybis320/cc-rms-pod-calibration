@@ -10,6 +10,10 @@ bin_minutes: 30
 sporadic_height_km: 95
 min_shower_meteors: 20
 efficiency_prior: 0.15
+# Meteor-vs-star noise term on the cell LM (RMS.MeteorNoise, needs maps with star_gate_lin_ref). noise_c0:
+# leave unset to use the stations' flux_noise_c0; changing it needs only a refit, not a re-ingest
+noise_term: true
+# noise_c0: 2.5
 # Cameras with a known problem (e.g. out of focus): no prior on their efficiency
 free_efficiency: []
 stations: []

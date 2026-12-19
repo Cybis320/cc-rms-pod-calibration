@@ -11,6 +11,12 @@ The per-block terms follow Utils/Flux.py: stellar LM from the night's sensitivit
 0.832 (mag_lev_bin - mag_lev_ref); range term -5 log10(r/100 km); showers drop blocks within
 rad_dist_min of the radiant or slower than ang_vel_min. Meteors count only if their peak lies inside a
 listed block (above the 20 deg cut), so numerator and area cover the same sky.
+
+Noise term (RMS.MeteorNoise): every bin also gets noise_raw = median over the map blocks of
+-2.5 log10(T_lin/G_ref_lin), the meteor threshold of a few of the bin's FFs against the map's star gate
+reference. c0 and the +-MAX_TERM clip are applied at fit time (dm = clip(noise_raw + c0)), so a new c0 needs
+no re-ingest. NaN where the bin has no readable FF (archives keep only a few FFs, CapturedFiles is purged
+after some days) or the map has no star gate reference; the fit fills those from the camera's other bins.
 """
 import datetime as dt
 import glob
@@ -66,6 +72,69 @@ def _sensitivityMap(settings, station, night_dir):
     with open(path) as f:
         d = json.load(f)
     return SensitivityMap(d), d, path
+
+
+def _ffTime(name):
+    p = name.split("_")
+    return dt.datetime.strptime(p[2] + p[3] + p[4], "%Y%m%d%H%M%S%f")
+
+
+def noiseByBin(config, night_dir, smap, bins):
+    """ {bin index: noise_raw (mag) or NaN}, and the number of FFs read. Samples the bin's FFs like
+        RMS.MeteorNoise.BinNoiseTerm.binTerm, without c0 and the clip. """
+    from RMS.MeteorNoise import ffDirs, ffThresholds, FFS_PER_BIN
+    from RMS.Formats import FFfile
+
+    out = {bi["i"]: np.nan for bi in bins}
+    g_ref = getattr(smap, "star_gate_lin_ref", None)
+    if g_ref is None or smap.x_res is None or smap.y_res is None:
+        return out, 0
+    g_ref = np.asarray(g_ref, dtype=np.float64).ravel()
+    x, y = smap.blockCentres(smap.x_res, smap.y_res)
+
+    ffs = {}
+    for d in ffDirs(night_dir, config):
+        for f in glob.glob(os.path.join(d, "FF_*.fits")):
+            ffs.setdefault(os.path.basename(f), d)
+    if not ffs:
+        return out, 0
+    try:
+        from RMS.DetectionTools import loadImageCalibration
+        mask, dark, flat = loadImageCalibration(night_dir, config)
+    except Exception:
+        mask, dark, flat = None, None, None
+
+    times = {}
+    for n in ffs:
+        try:
+            times[n] = _ffTime(n)
+        except ValueError:
+            pass
+    n_read = 0
+    for bi in bins:
+        names = sorted(n for n, t in times.items() if bi["t0"] <= t < bi["t1"])
+        if not names:
+            continue
+        idx = np.unique(np.linspace(0, len(names) - 1, min(FFS_PER_BIN, len(names))).astype(int))
+        tl = []
+        for i in idx:
+            try:
+                thr = ffThresholds(FFfile.read(ffs[names[i]], names[i]), config, x, y, mask=mask, dark=dark,
+                                   flat_struct=flat)
+            except Exception:
+                thr = None
+            n_read += 1
+            if thr is not None:
+                tl.append(thr["t_lin"])
+        if not tl:
+            continue
+        t = np.median(np.array(tl), axis=0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            raw = -2.5*np.log10(t/g_ref)
+        raw = raw[np.isfinite(raw) & (t > 0) & (g_ref > 0)]
+        if len(raw):
+            out[bi["i"]] = float(np.median(raw))
+    return out, n_read
 
 
 def ingestNight(settings, station, night, night_dir):
@@ -135,8 +204,9 @@ def ingestNight(settings, station, night, night_dir):
             zb = [z for tt, z in zps if t0 <= tt < t1]
             zp = float(np.median(zb)) if zb else (float(np.median([z for _, z in zps])) if zps else zp_ref)
             tm = t0 + (t1 - t0)/2
-            bins.append(dict(i=i, t0=t0, tm=tm, clear=clear, zp=zp, jd=datetime2JD(tm)))
+            bins.append(dict(i=i, t0=t0, t1=t1, tm=tm, clear=clear, zp=zp, jd=datetime2JD(tm)))
     bin_of = lambda t: int((t - day0).total_seconds()//(settings.bin_minutes*60))
+    noise, n_noise_ffs = noiseByBin(config, night_dir, smap, bins) if settings.noise_term else ({}, 0)
 
     # Meteors: class, bin, peak pixel/elevation, angular speed
     rows = []
@@ -159,7 +229,7 @@ def ingestNight(settings, station, night, night_dir):
         if sh is not None:
             showers[sh.name] = sh
 
-    out_cells = {k: [] for k in ("cls", "bin", "block", "LM", "A", "n", "el", "az", "rng", "sol")}
+    out_cells = {k: [] for k in ("cls", "bin", "block", "LM", "A", "n", "el", "az", "rng", "sol", "noise_raw")}
 
     def addCells(code, b, lm_by_bin, A_by_bin, keep_by_bin, counts):
         for bi in bins:
@@ -169,6 +239,7 @@ def ingestNight(settings, station, night, night_dir):
                 out_cells["LM"].append(lm[j]); out_cells["A"].append(A[j]); out_cells["n"].append(counts.get((bi["i"], j), 0))
                 out_cells["el"].append(b["el"][j]); out_cells["az"].append(b["az"][j]); out_cells["rng"].append(b["rng"][j])
                 out_cells["sol"].append(np.degrees(jd2SolLonSteyaert(bi["jd"])))
+                out_cells["noise_raw"].append(noise.get(bi["i"], np.nan))
 
     # Sporadics: no radiant; LM without the angular-velocity loss
     b = blocks(settings.sporadic_height_km)
@@ -221,6 +292,9 @@ def ingestNight(settings, station, night, night_dir):
                 bin_minutes=settings.bin_minutes, F_scale=pp.F_scale, fwhm=fwhm, fps=FPS_DEFAULT,
                 map_path=smap_path, map_fit_date=smap_d.get("fit_date"), map_nights=smap_d.get("nights"),
                 showers={c: dict(n=int(sum(1 for r in rows if r["code"] == c))) for c in showers},
+                noise_c0=float(getattr(config, "flux_noise_c0", 2.5)), noise_ffs_read=n_noise_ffs,
+                noise_bins=int(sum(np.isfinite(v) for v in noise.values())), clear_bins=len(bins),
+                noise_gate_ref=getattr(smap, "star_gate_lin_ref", None) is not None,
                 n_meteors=len(rows), n_spo=int(sum(1 for r in rows if r["code"] == "SPO")),
                 created=dt.datetime.utcnow().isoformat())
     return dict(cells=cells, spo_speed=np.array(spo_speed).reshape(-1, 3), meta=meta)

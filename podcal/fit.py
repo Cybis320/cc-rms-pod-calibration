@@ -7,6 +7,9 @@
   pooled sporadic speeds per sky position (azimuth, elevation), so every camera uses the same model.
 - Showers with at least min_shower_meteors in the window: ln r = a + b (sol - mean), weak prior on b.
   Other showers are left out.
+- Noise term (RMS.MeteorNoise): LM += clip(noise_raw + c0, +-MAX_TERM) per (camera, night, bin), the
+  correction Utils/Flux.py applies. Bins without a measurement (no FFs left on disk) take the camera's
+  median noise_raw over the window.
 - eps: one per camera, shared by all classes and nights; prior N(0, efficiency_prior) on ln eps except
   for free_efficiency cameras; the mean ln eps of the prior cameras is fixed at 0.
 """
@@ -22,6 +25,24 @@ from scipy.optimize import minimize
 from . import ingest
 
 SLOPE_PRIOR = 1.0       # sd of d ln r / d sol (per degree)
+MAX_TERM = 1.5          # as RMS.MeteorNoise.MAX_TERM
+
+
+def noiseModel(settings, results):
+    """ The camera's fill value (median noise_raw over the window), c0, and a per-camera summary. """
+    by_cam = {}
+    for r in results:
+        raw = r["cells"].get("noise_raw")
+        if raw is None:
+            continue
+        # one value per bin, not per cell
+        b, i = np.unique(r["cells"]["bin"], return_index=True)
+        v = raw[i].astype(float)
+        by_cam.setdefault(r["meta"]["station"], []).extend(v[np.isfinite(v)].tolist())
+    c0s = [r["meta"]["noise_c0"] for r in results if "noise_c0" in r["meta"]]
+    c0 = settings.noise_c0 if settings.noise_c0 is not None else (float(np.median(c0s)) if c0s else 2.5)
+    fill = {c: float(np.median(v)) for c, v in by_cam.items() if v}
+    return fill, c0
 
 
 def loadWindow(settings, last_night=None):
@@ -36,7 +57,8 @@ def loadWindow(settings, last_night=None):
 
 def speedModel(results):
     """ Median sporadic angular speed (deg/s) per (azimuth 45 deg, elevation 10 deg) cell, pooled. """
-    s = np.concatenate([r["spo_speed"] for r in results if len(r["spo_speed"])]) if results else np.zeros((0, 3))
+    parts = [r["spo_speed"] for r in results if len(r["spo_speed"])]
+    s = np.concatenate(parts) if parts else np.zeros((0, 3))
     s = s[np.isfinite(s).all(1) & (s[:, 2] > 0)]
     glob_med = float(np.median(s[:, 2])) if len(s) else 10.0
     table = {}
@@ -60,6 +82,8 @@ def assemble(settings, results):
     keep_cls = {"SPO"} | {k for k, v in totals.items() if k != "SPO" and v >= settings.min_shower_meteors}
 
     cam_list = sorted(set(r["meta"]["station"] for r in results))
+    fill, c0 = noiseModel(settings, results) if settings.noise_term else ({}, 0.0)
+    noise_sum = {c: dict(measured=0, filled=0, dm=[]) for c in cam_list}
     parts = []
     for r in results:
         c, m = r["cells"], r["meta"]
@@ -71,12 +95,25 @@ def assemble(settings, results):
         if spo.any():
             w = w_model(c["az"][k][spo], c["el"][k][spo])
             LM[spo] += np.minimum(0, -2.5*np.log10(np.maximum(m["F_scale"]*w/(m["fps"]*m["fwhm"]), 1e-6)))
+        if settings.noise_term:
+            raw = c["noise_raw"][k].astype(float) if "noise_raw" in c else np.full(k.sum(), np.nan)
+            meas = np.isfinite(raw)
+            raw = np.where(meas, raw, fill.get(m["station"], -c0))
+            dm = np.clip(raw + c0, -MAX_TERM, MAX_TERM)
+            LM += dm
+            ns = noise_sum[m["station"]]
+            ub, ui = np.unique(c["bin"][k], return_index=True)
+            ns["measured"] += int(meas[ui].sum()); ns["filled"] += int((~meas[ui]).sum()); ns["dm"].extend(dm[ui].tolist())
         parts.append(dict(cam=np.full(k.sum(), cam_list.index(m["station"])), cls=c["cls"][k],
                           key=np.array([f"{cl}|{m['night']}|{b}" for cl, b in zip(c["cls"][k], c["bin"][k])]),
                           LM=LM, A=c["A"][k].astype(float), n=c["n"][k].astype(float), sol=c["sol"][k].astype(float),
                           night=np.full(k.sum(), m["night"])))
     D = {f: np.concatenate([p[f] for p in parts]) for f in parts[0]}
     D["cams"] = cam_list; D["keep_cls"] = sorted(keep_cls); D["speed"] = dict(median_deg_s=w_med, n=n_speed)
+    D["noise"] = dict(on=bool(settings.noise_term), c0=c0,
+                      cameras={c: dict(dm_median=float(np.median(v["dm"])) if v["dm"] else None,
+                                       bins_measured=v["measured"], bins_filled=v["filled"])
+                               for c, v in noise_sum.items()})
     return D, totals
 
 
@@ -173,6 +210,7 @@ def fit(settings, D):
     dev = 2*np.sum(np.where(k, n*np.log(np.where(k, n, 1)/mu), 0) - (n - mu))
     out["checks"]["deviance_per_cell"] = float(dev/ncell)
     out["sporadic_speed"] = D["speed"]
+    out["noise_term"] = D.get("noise")
     return out
 
 

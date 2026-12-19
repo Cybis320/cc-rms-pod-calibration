@@ -75,6 +75,11 @@ def summary(out):
             s += f" at sol {v['sol_ref']:.2f}, d ln r/d sol {v['dlnr_dsol']:+.3f} +- {v['dlnr_dsol_se']:.3f}"
         lines.append(s)
     lines.append(f"obs/exp by LM: {out['checks']['obs_exp_by_LM']}")
+    nt = out.get("noise_term")
+    if nt and nt["on"]:
+        lines.append(f"noise term (c0 {nt['c0']:.2f}): " + "  ".join(
+            f"{c}: {v['dm_median']:+.2f} ({v['bins_measured']} bins measured, {v['bins_filled']} filled)"
+            if v["dm_median"] is not None else f"{c}: none" for c, v in nt["cameras"].items()))
     lines.append(f"deviance/cell {out['checks']['deviance_per_cell']:.3f}; sporadic speed median {out['sporadic_speed']['median_deg_s']:.1f} deg/s (n {out['sporadic_speed']['n']})")
     return "\n".join(lines)
 

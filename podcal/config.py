@@ -29,6 +29,8 @@ class Settings:
     rad_dist_min: float = 15.0       # as Utils/Flux.py
     ang_vel_min: float = 4.0
     gamma: float = 1.5
+    noise_term: bool = True          # meteor-vs-star noise term on the cell LM (RMS.MeteorNoise)
+    noise_c0: float = None           # None: the c0 the stations' .config gives (flux_noise_c0)
 
 
 def load(path=None):

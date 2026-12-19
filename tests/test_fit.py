@@ -45,3 +45,27 @@ def test_recovers_efficiencies_and_r():
     r_at_ref = r_shw0*np.exp(slope*(shw["sol_ref"] - 262.0))
     assert abs(shw["r"] - r_at_ref) < 4*shw["r_se"]
     assert abs(shw["dlnr_dsol"] - slope) < 4*shw["dlnr_dsol_se"]
+
+
+def _night(station, night, raw, lm=3.0, c0=2.5):
+    bins = np.arange(len(raw))
+    cells = dict(cls=np.array(["SPO"]*len(raw)), bin=bins, block=np.zeros(len(raw), int), LM=np.full(len(raw), lm),
+                 A=np.ones(len(raw)), n=np.ones(len(raw)), el=np.full(len(raw), 60.0), az=np.zeros(len(raw)),
+                 rng=np.full(len(raw), 100.0), sol=np.full(len(raw), 265.0), noise_raw=np.array(raw, float))
+    meta = dict(station=station, night=night, F_scale=1e-9, fps=25.0, fwhm=1.0, noise_c0=c0)
+    return dict(cells=cells, spo_speed=np.zeros((0, 3)), meta=meta)
+
+
+def test_noise_term_added_and_filled_per_camera():
+    s = Settings(stations=[], store_dir="/tmp")
+    res = [_night("E", "1", [np.nan, np.nan]),            # no FFs left: camera median fills
+           _night("E", "2", [-2.9, -3.1]),                # dm -0.4, -0.6
+           _night("A", "2", [-2.5, -9.0])]                # dm 0, clipped to -1.5
+    D, _ = fit.assemble(s, res)
+    dm = D["LM"] - 3.0
+    np.testing.assert_allclose(dm, [-0.5, -0.5, -0.4, -0.6, 0.0, -1.5], atol=1e-9)
+    assert D["noise"]["cameras"]["E"]["bins_filled"] == 2 and D["noise"]["cameras"]["E"]["bins_measured"] == 2
+
+    s_off = Settings(stations=[], store_dir="/tmp", noise_term=False)
+    D, _ = fit.assemble(s_off, res)
+    np.testing.assert_allclose(D["LM"], 3.0)
