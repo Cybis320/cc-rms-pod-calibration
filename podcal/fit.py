@@ -98,14 +98,21 @@ def assemble(settings, results):
         if settings.noise_term:
             raw = c["noise_raw"][k].astype(float) if "noise_raw" in c else np.full(k.sum(), np.nan)
             meas = np.isfinite(raw)
-            raw = np.where(meas, raw, fill.get(m["station"], -c0))
-            dm = np.clip(raw + c0, -MAX_TERM, MAX_TERM)
+            c0_r = settings.noise_c0 if settings.noise_c0 is not None else m.get("noise_c0", c0)
+            raw = np.where(meas, raw, fill.get(m["station"], -c0_r))
+            dm = np.clip(raw + c0_r, -MAX_TERM, MAX_TERM)
             LM += dm
             ns = noise_sum[m["station"]]
             ub, ui = np.unique(c["bin"][k], return_index=True)
             ns["measured"] += int(meas[ui].sum()); ns["filled"] += int((~meas[ui]).sum()); ns["dm"].extend(dm[ui].tolist())
+        # Phi key: the bin's absolute UT start, so stations (and pods) whose night began on another
+        # UT date share it; sporadics also by region (m["region"], set by the joint fit) since their
+        # flux depends on local time
+        ut0 = int((dt.datetime.fromisoformat(m["day0"]) - dt.datetime(2000, 1, 1)).total_seconds()//60)
+        reg = m.get("region", "")
         parts.append(dict(cam=np.full(k.sum(), cam_list.index(m["station"])), cls=c["cls"][k],
-                          key=np.array([f"{cl}|{m['night']}|{b}" for cl, b in zip(c["cls"][k], c["bin"][k])]),
+                          key=np.array([f"{cl}|{ut0 + int(b*m['bin_minutes'])}" + (f"|{reg}" if cl == "SPO" and reg else "")
+                                        for cl, b in zip(c["cls"][k], c["bin"][k])]),
                           LM=LM, A=c["A"][k].astype(float), n=c["n"][k].astype(float), sol=c["sol"][k].astype(float),
                           night=np.full(k.sum(), m["night"])))
     D = {f: np.concatenate([p[f] for p in parts]) for f in parts[0]}
@@ -117,7 +124,7 @@ def assemble(settings, results):
     return D, totals
 
 
-def fit(settings, D):
+def fit(settings, D, return_cov=False):
     cams, classes = D["cams"], D["keep_cls"]
     ncell = len(D["n"])
     keys, kidx = np.unique(D["key"], return_inverse=True)
@@ -211,6 +218,8 @@ def fit(settings, D):
     out["checks"]["deviance_per_cell"] = float(dev/ncell)
     out["sporadic_speed"] = D["speed"]
     out["noise_term"] = D.get("noise")
+    if return_cov:
+        return out, cov[nk + nr:, nk + nr:]
     return out
 
 

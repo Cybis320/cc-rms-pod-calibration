@@ -1,10 +1,10 @@
-""" python -m podcal {run,ingest,fit,status,discover,export,enroll} """
+""" python -m podcal {run,ingest,fit,status,discover,export,enroll,joint} """
 import argparse
 import logging
 import sys
 
 from . import config as cfg
-from . import ingest, fit, export
+from . import ingest, fit, export, joint
 
 log = logging.getLogger("podcal")
 
@@ -86,12 +86,17 @@ def summary(out):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="podcal")
-    ap.add_argument("command", choices=["run", "ingest", "fit", "status", "discover", "export", "enroll"])
+    ap.add_argument("command", choices=["run", "ingest", "fit", "status", "discover", "export", "enroll", "joint"])
     ap.add_argument("--stations-dir", default="~/source/Stations", help="discover: station config folders")
     ap.add_argument("--rms-dir", default="~/source/RMS", help="discover: RMS checkout")
     ap.add_argument("--config")
     ap.add_argument("--force", action="store_true", help="re-ingest nights already in the store")
     ap.add_argument("--night", help="only this night (YYYYMMDD) for ingest; last night of the window for fit")
+    ap.add_argument("--root", default="/srv/podcal", help="joint: the server's pod stores (<root>/<group>/nights)")
+    ap.add_argument("--ref", help="joint: reference pod (group); default the one with most station-nights")
+    ap.add_argument("--out", help="joint: report path (default podcal_joint_<last night>.json)")
+    ap.add_argument("--region-km", type=float, default=joint.REGION_KM, help="joint: pods closer than this share sporadic flux")
+    ap.add_argument("--allow-mixed-gate", action="store_true", help="joint: fit pods ingested with different star gate forms")
     a = ap.parse_args(argv)
     h = logging.StreamHandler(sys.stdout); h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(h); log.setLevel(logging.INFO); log.propagate = False
@@ -99,6 +104,14 @@ def main(argv=None):
         import os
         out = a.config or os.path.join(cfg.HERE, "config.yaml")
         discover(a.stations_dir, a.rms_dir, out, os.path.join(cfg.HERE, "config.example.yaml"))
+        return
+    if a.command == "joint":
+        import os
+        have = a.config or os.environ.get("PODCAL_CONFIG") or os.path.exists(os.path.join(cfg.HERE, "config.yaml"))
+        st = cfg.load(a.config) if have else cfg.Settings(stations=[], store_dir=a.root)
+        out = joint.run(st, a.root, ref=a.ref, last_night=a.night, region_km=a.region_km,
+                        allow_mixed_gate=a.allow_mixed_gate, out_path=a.out)
+        print(joint.summary(out))
         return
     settings = cfg.load(a.config)
     if a.command in ("run", "ingest"):

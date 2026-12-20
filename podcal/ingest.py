@@ -79,6 +79,16 @@ def _ffTime(name):
     return dt.datetime.strptime(p[2] + p[3] + p[4], "%Y%m%d%H%M%S%f")
 
 
+def gateForm():
+    """ 'nominal': the noise term's star gate taken at RMS.MeteorNoise's nominal gate factor (RMS 73b6226b+);
+        'station': at the station's star_gate_factor (older RMS). Pods must agree for a joint fit. """
+    try:
+        from RMS.MeteorNoise import gateReference  # noqa: F401
+        return "nominal"
+    except ImportError:
+        return "station"
+
+
 def noiseByBin(config, night_dir, smap, bins):
     """ {bin index: noise_raw (mag) or NaN}, and the number of FFs read. Samples the bin's FFs like
         RMS.MeteorNoise.BinNoiseTerm.binTerm, without c0 and the clip. """
@@ -298,7 +308,7 @@ def ingestNight(settings, station, night, night_dir):
                 showers={c: dict(n=int(sum(1 for r in rows if r["code"] == c))) for c in showers},
                 noise_c0=float(getattr(config, "flux_noise_c0", 2.5)), noise_ffs_read=n_noise_ffs,
                 noise_bins=int(sum(np.isfinite(v) for v in noise.values())), clear_bins=len(bins),
-                noise_gate_ref=getattr(smap, "star_gate_lin_ref", None) is not None,
+                noise_gate_ref=getattr(smap, "star_gate_lin_ref", None) is not None, noise_gate=gateForm(),
                 n_meteors=len(rows), n_spo=int(sum(1 for r in rows if r["code"] == "SPO")),
                 created=dt.datetime.utcnow().isoformat())
     return dict(cells=cells, spo_speed=np.array(spo_speed).reshape(-1, 3), meta=meta)

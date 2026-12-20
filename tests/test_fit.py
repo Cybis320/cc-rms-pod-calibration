@@ -47,12 +47,14 @@ def test_recovers_efficiencies_and_r():
     assert abs(shw["dlnr_dsol"] - slope) < 4*shw["dlnr_dsol_se"]
 
 
-def _night(station, night, raw, lm=3.0, c0=2.5):
+def _night(station, night, raw, lm=3.0, c0=2.5, day0="2026-12-14T00:00:00", region=None):
     bins = np.arange(len(raw))
     cells = dict(cls=np.array(["SPO"]*len(raw)), bin=bins, block=np.zeros(len(raw), int), LM=np.full(len(raw), lm),
                  A=np.ones(len(raw)), n=np.ones(len(raw)), el=np.full(len(raw), 60.0), az=np.zeros(len(raw)),
                  rng=np.full(len(raw), 100.0), sol=np.full(len(raw), 265.0), noise_raw=np.array(raw, float))
-    meta = dict(station=station, night=night, F_scale=1e-9, fps=25.0, fwhm=1.0, noise_c0=c0)
+    meta = dict(station=station, night=night, F_scale=1e-9, fps=25.0, fwhm=1.0, noise_c0=c0, day0=day0, bin_minutes=30.0)
+    if region:
+        meta["region"] = region
     return dict(cells=cells, spo_speed=np.zeros((0, 3)), meta=meta)
 
 
@@ -69,3 +71,16 @@ def test_noise_term_added_and_filled_per_camera():
     s_off = Settings(stations=[], store_dir="/tmp", noise_term=False)
     D, _ = fit.assemble(s_off, res)
     np.testing.assert_allclose(D["LM"], 3.0)
+
+
+def test_phi_keyed_by_ut_and_sporadic_region():
+    s = Settings(stations=[], store_dir="/tmp", noise_term=False)
+    # bin 48 of a night that started on the 13th is bin 0 of one that started on the 14th
+    a = _night("A", "20261213", [0, 0, 0], day0="2026-12-13T00:00:00")
+    a["cells"]["bin"] = np.array([47, 48, 49])
+    b = _night("B", "20261214", [0, 0], day0="2026-12-14T00:00:00")
+    D, _ = fit.assemble(s, [a, b])
+    assert D["key"][1] == D["key"][3] and D["key"][2] == D["key"][4] and D["key"][0] not in D["key"][3:]
+    c = _night("C", "20261214", [0, 0], region="R1")
+    D, _ = fit.assemble(s, [b, c])
+    assert D["key"][0] != D["key"][2] and D["key"][0] == D["key"][2].rsplit("|", 1)[0]

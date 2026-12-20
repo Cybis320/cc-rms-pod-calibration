@@ -107,3 +107,19 @@ then run `python -m podcal enroll` (the server listens on port 22022, the defaul
 <group> '<key>'` line to run on the server. The group is the stations' `camera_group_name` (or `upload.group`).
 `python -m podcal export` uploads now; afterwards the daily `run` uploads after the fit. A failed upload is
 logged and caught up the next day (rsync sends only what is missing); nothing is ever deleted on the server.
+
+**Joint fit**, on the server (or on a copy of `/srv/podcal`): `python -m podcal joint --root /srv/podcal`.
+One fit of every pod's last `window_nights` nights. Shower flux is shared by all pods, sporadic flux only by
+pods within `--region-km` (300) of each other. The reference pod (`--ref`, default the one with the most
+station-nights) keeps the efficiency prior; every other pod gets a free offset, the factor by which its cameras
+see more or fewer meteors than the shared flux predicts from their limiting magnitudes. An offset near 1 means
+that pod's flux agrees with the reference. The report (`podcal_joint_<night>.json` and the printed summary) also
+lists per pod the cameras' efficiencies within the pod, the noise term, the star gate form, and the RMS version.
+Pods ingested with different star gate forms (RMS before and after 73b6226b) are refused: re-ingest the old
+ones with `podcal ingest --force`.
+
+A read-only key for the joint fit off the server: on the server add to `/srv/podcal/.ssh/authorized_keys`
+
+    command="/usr/bin/rrsync -ro /srv/podcal",restrict ssh-ed25519 AAAA... reader
+
+then `rsync -az -e "ssh -p 22022 -i <key>" podcal@pods.contrailcast.com: <copy>/`.
