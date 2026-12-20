@@ -86,7 +86,11 @@ def noiseByBin(config, night_dir, smap, bins):
     from RMS.Formats import FFfile
 
     out = {bi["i"]: np.nan for bi in bins}
-    g_ref = getattr(smap, "star_gate_lin_ref", None)
+    try:
+        from RMS.MeteorNoise import gateReference
+        g_ref = gateReference(smap, config)
+    except ImportError:     # RMS before the nominal gate factor: the gate at the station's factor
+        g_ref = getattr(smap, "star_gate_lin_ref", None)
     if g_ref is None or smap.x_res is None or smap.y_res is None:
         return out, 0
     g_ref = np.asarray(g_ref, dtype=np.float64).ravel()
