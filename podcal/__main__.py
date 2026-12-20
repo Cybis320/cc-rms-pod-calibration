@@ -1,10 +1,10 @@
-""" python -m podcal {run,ingest,fit,status} """
+""" python -m podcal {run,ingest,fit,status,discover,export,enroll} """
 import argparse
 import logging
 import sys
 
 from . import config as cfg
-from . import ingest, fit
+from . import ingest, fit, export
 
 log = logging.getLogger("podcal")
 
@@ -86,7 +86,7 @@ def summary(out):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="podcal")
-    ap.add_argument("command", choices=["run", "ingest", "fit", "status", "discover"])
+    ap.add_argument("command", choices=["run", "ingest", "fit", "status", "discover", "export", "enroll"])
     ap.add_argument("--stations-dir", default="~/source/Stations", help="discover: station config folders")
     ap.add_argument("--rms-dir", default="~/source/RMS", help="discover: RMS checkout")
     ap.add_argument("--config")
@@ -107,6 +107,10 @@ def main(argv=None):
     if a.command in ("run", "fit"):
         out = fit.run(settings, a.night if a.command == "fit" else None)
         print(summary(out))
+    if (a.command == "run" and settings.upload is not None) or a.command == "export":
+        export.upload(settings)
+    if a.command == "enroll":
+        export.enroll(settings)
     if a.command == "status":
         import json, os
         p = os.path.join(settings.store_dir, "pod_calibration.json")

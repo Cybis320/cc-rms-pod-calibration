@@ -31,6 +31,7 @@ class Settings:
     gamma: float = 1.5
     noise_term: bool = True          # meteor-vs-star noise term on the cell LM (RMS.MeteorNoise)
     noise_c0: float = None           # None: the c0 the stations' .config gives (flux_noise_c0)
+    upload: dict = None              # central server (podcal.export): {host, user, port, key, group}; None: no upload
 
 
 def load(path=None):

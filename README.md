@@ -81,3 +81,29 @@ Output, under `store_dir` (default `~/RMS_data/pod_calibration`):
 - RMS's single-station shower association labels the meteors; near a strong radiant it can absorb
   sporadics, which slightly lowers the sporadic counts of cameras looking near that radiant.
 - Results are read-only for RMS for now: nothing feeds back into the flux computation yet.
+
+## Central upload (fit across pods)
+
+Each pod can upload its store to a central server every day after the fit, so the pods can be fitted together
+(they share the sky flux, so their offsets test every site's limiting magnitudes against the others). What goes
+up is small (about 1.2 MB per pod-night for six cameras) and includes what only the pod can measure while its FFs
+are still in CapturedFiles (the per-bin noise term):
+
+- `nights/<station>/<night>.npz` and `pod_calibration.json`;
+- `export/manifest.json`: RMS and podcal versions; per camera the settings that move the flux (gamma, k1_det,
+  j1_det, star_gate_factor, flux_noise_c0...), the site to ~1 km, and the state of its sensitivity map;
+- `export/maps/`: the sensitivity maps.
+
+**Server**, once (`pods.contrailcast.com`): `sudo bash scripts/server/setup.sh`. It creates the `podcal` user
+and `/srv/podcal`, and `podcal-add-pod`. Every pod key is confined by `rrsync -wo -no-del` to its own folder
+`/srv/podcal/<group>`: it can write there, not read, delete, or open a shell.
+
+**Pod**, once: add to `config.yaml`
+
+    upload:
+      host: pods.contrailcast.com
+
+then run `python -m podcal enroll`. It creates `~/.ssh/podcal_ed25519` and prints the `sudo podcal-add-pod
+<group> '<key>'` line to run on the server. The group is the stations' `camera_group_name` (or `upload.group`).
+`python -m podcal export` uploads now; afterwards the daily `run` uploads after the fit. A failed upload is
+logged and caught up the next day (rsync sends only what is missing); nothing is ever deleted on the server.
