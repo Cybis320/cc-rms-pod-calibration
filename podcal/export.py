@@ -30,6 +30,7 @@ log = logging.getLogger("podcal")
 DEFAULT_HOST = "pods.contrailcast.com"
 DEFAULT_USER = "podcal"
 DEFAULT_KEY = "~/.ssh/podcal_ed25519"
+DEFAULT_PORT = 22022
 
 # Station settings recorded in the manifest (RMS Config attributes)
 CONFIG_KEYS = ("gamma", "bit_depth", "fps", "width", "height", "k1_det", "j1_det", "star_gate_factor",
@@ -41,7 +42,7 @@ MAP_KEYS = ("fit_date", "nights", "s", "n_trials", "mag_lev_ref", "depth_ref", "
 
 def uploadSettings(settings):
     u = dict(settings.upload or {})
-    return dict(host=u.get("host", DEFAULT_HOST), user=u.get("user", DEFAULT_USER), port=int(u.get("port", 22)),
+    return dict(host=u.get("host", DEFAULT_HOST), user=u.get("user", DEFAULT_USER), port=int(u.get("port", DEFAULT_PORT)),
                 key=os.path.expanduser(u.get("key", DEFAULT_KEY)), group=u.get("group"))
 
 

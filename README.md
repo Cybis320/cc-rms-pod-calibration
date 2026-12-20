@@ -103,7 +103,7 @@ and `/srv/podcal`, and `podcal-add-pod`. Every pod key is confined by `rrsync -w
     upload:
       host: pods.contrailcast.com
 
-then run `python -m podcal enroll`. It creates `~/.ssh/podcal_ed25519` and prints the `sudo podcal-add-pod
+then run `python -m podcal enroll` (the server listens on port 22022, the default; set `upload: port:` otherwise). It creates `~/.ssh/podcal_ed25519` and prints the `sudo podcal-add-pod
 <group> '<key>'` line to run on the server. The group is the stations' `camera_group_name` (or `upload.group`).
 `python -m podcal export` uploads now; afterwards the daily `run` uploads after the fit. A failed upload is
 logged and caught up the next day (rsync sends only what is missing); nothing is ever deleted on the server.
