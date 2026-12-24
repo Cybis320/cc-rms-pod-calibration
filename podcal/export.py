@@ -8,7 +8,12 @@ What goes up, under the pod's group folder on the server (the station's camera_g
 - pod_calibration.json: the pod's own fit;
 - export/manifest.json: RMS and podcal versions, and per camera the settings that move the flux (gamma,
   detection thresholds, star gate factor, noise term c0) and the state of its sensitivity map;
-- export/maps/<station>_sensitivity_map.json: the maps themselves.
+- export/maps/<station>_sensitivity_map.json: the maps themselves;
+- export/status.json: what became of every camera-night (ingested, no clear time, not ready, error);
+- export/health/<date>.json: maps, masks, captured nights, disk (podcal.status);
+- export/logs/podcal_<date>.log: podcal's own log;
+- products/<station>/<night_dir>*: the night's settings, processing files and star/meteor thresholds
+  (podcal.products), enough to ingest it again without the pod.
 
 The transport is rsync over ssh with the pod's own key; the server confines every key to its group folder
 and to writing (rrsync -wo), so a pod can neither read other pods' data nor delete anything. Nothing is
@@ -142,7 +147,7 @@ def rsyncCommand(settings):
     u = uploadSettings(settings)
     ssh = (f"ssh -i {u['key']} -p {u['port']} -o BatchMode=yes -o IdentitiesOnly=yes "
            f"-o StrictHostKeyChecking=accept-new -o ConnectTimeout=30")
-    srcs = [p for p in ("nights/", "pod_calibration.json", "export/")
+    srcs = [p for p in ("nights/", "pod_calibration.json", "export/", "products/")
             if os.path.exists(os.path.join(settings.store_dir, p))]
     # Relative paths (-R) from the store: the server side is rooted at the pod's group folder
     return ["rsync", "-azR", "--partial", "--timeout=300", "-e", ssh] + srcs + [f"{u['user']}@{u['host']}:"]
@@ -158,6 +163,11 @@ def upload(settings):
         writeManifest(settings)
     except Exception as e:
         log.exception("upload: manifest failed: %s", e)
+    try:
+        from . import status
+        status.writeHealth(settings)
+    except Exception as e:
+        log.exception("upload: health summary failed: %s", e)
     try:
         r = subprocess.run(rsyncCommand(settings), cwd=settings.store_dir, capture_output=True, text=True, timeout=3600)
     except Exception as e:

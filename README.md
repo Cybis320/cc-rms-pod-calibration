@@ -86,13 +86,27 @@ Output, under `store_dir` (default `~/RMS_data/pod_calibration`):
 
 Each pod can upload its store to a central server every day after the fit, so the pods can be fitted together
 (they share the sky flux, so their offsets test every site's limiting magnitudes against the others). What goes
-up is small (about 1.2 MB per pod-night for six cameras) and includes what only the pod can measure while its FFs
+up is small (about 3 MB per pod-night for six cameras) and includes what only the pod can measure while its FFs
 are still in CapturedFiles (the per-bin noise term):
 
 - `nights/<station>/<night>.npz` and `pod_calibration.json`;
 - `export/manifest.json`: RMS and podcal versions; per camera the settings that move the flux (gamma, k1_det,
   j1_det, star_gate_factor, flux_noise_c0...), the site to ~1 km, and the state of its sensitivity map;
 - `export/maps/`: the sensitivity maps.
+- `export/status.json`: what became of every camera-night: ingested, no clear time, not ready (and which file is
+  missing), error;
+- `export/health/<date>.json`: per camera why its map is stale and what the refits logged, masked fraction, FF counts
+  of the last captured nights, last FF, disk space;
+- `export/logs/podcal_<date>.log`: podcal's own log;
+- `products/<station>/<night_dir>`: `.json` (the settings and RMS version of that night, not today's), `.tar.xz` (the
+  processing files ingest reads) and `_thresholds.npz` (meteor threshold and star gate per time bin, measured before
+  the FFs are purged and independent of the sensitivity map). About 0.25 MB per camera-night. Enough to ingest the
+  night again without the pod (`ingest.ingestNight(..., config=)`), after a code change or against a map fitted later.
+
+Not uploaded: FFs, FRs, CALSTARS, the raw `.config`, RMS logs. Site coordinates, azimuths and elevations are rounded
+to 0.01 deg (about 1 km), and home folders are written as `~`.
+
+Nights already in the store get their products on the next run; their thresholds only from the FFs still on disk.
 
 **Server**, once (`pods.contrailcast.com`): `sudo bash scripts/server/setup.sh`. It creates the `podcal` user
 and `/srv/podcal`, and `podcal-add-pod`. Every pod key is confined by `rrsync -wo -no-del` to its own folder

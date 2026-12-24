@@ -46,12 +46,21 @@ def nightDirs(settings, station):
     return out
 
 
-def ready(night_dir):
-    """ True if the night's processing products needed here are all archived. """
+def missing(night_dir):
+    """ The processing products needed here that the night's archive lacks. """
     need = ["flux_time_intervals.json", "platepars_flux_recalibrated.json", "flux_sensor_characterization.json",
             "platepar_cmn2010.cal"]
-    return all(os.path.exists(os.path.join(night_dir, n)) for n in need) \
-        and bool(glob.glob(os.path.join(night_dir, "flux_col_areas_*.json"))) and bool(_ftp(night_dir))
+    out = [n for n in need if not os.path.exists(os.path.join(night_dir, n))]
+    if not glob.glob(os.path.join(night_dir, "flux_col_areas_*.json")):
+        out.append("flux_col_areas_*.json")
+    if not _ftp(night_dir):
+        out.append("FTPdetectinfo (exactly one)")
+    return out
+
+
+def ready(night_dir):
+    """ True if the night's processing products needed here are all archived. """
+    return not missing(night_dir)
 
 
 def _ftp(night_dir):
@@ -89,71 +98,29 @@ def gateForm():
         return "station"
 
 
-def noiseByBin(config, night_dir, smap, bins):
-    """ {bin index: noise_raw (mag) or NaN}, and the number of FFs read. Samples the bin's FFs like
-        RMS.MeteorNoise.BinNoiseTerm.binTerm, without c0 and the clip. """
-    from RMS.MeteorNoise import ffDirs, ffThresholds, FFS_PER_BIN
-    from RMS.Formats import FFfile
-
-    out = {bi["i"]: np.nan for bi in bins}
-    try:
-        from RMS.MeteorNoise import gateReference
-        g_ref = gateReference(smap, config)
-    except ImportError:     # RMS before the nominal gate factor: the gate at the station's factor
-        g_ref = getattr(smap, "star_gate_lin_ref", None)
-    if g_ref is None or smap.x_res is None or smap.y_res is None:
-        return out, 0
-    g_ref = np.asarray(g_ref, dtype=np.float64).ravel()
-    x, y = smap.blockCentres(smap.x_res, smap.y_res)
-
-    ffs = {}
-    for d in ffDirs(night_dir, config):
-        for f in glob.glob(os.path.join(d, "FF_*.fits")):
-            ffs.setdefault(os.path.basename(f), d)
-    if not ffs:
-        return out, 0
-    try:
-        from RMS.DetectionTools import loadImageCalibration
-        mask, dark, flat = loadImageCalibration(night_dir, config)
-    except Exception:
-        mask, dark, flat = None, None, None
-
-    times = {}
-    for n in ffs:
-        try:
-            times[n] = _ffTime(n)
-        except ValueError:
-            pass
-    n_read = 0
-    for bi in bins:
-        names = sorted(n for n, t in times.items() if bi["t0"] <= t < bi["t1"])
-        if not names:
-            continue
-        idx = np.unique(np.linspace(0, len(names) - 1, min(FFS_PER_BIN, len(names))).astype(int))
-        tl = []
-        for i in idx:
-            try:
-                thr = ffThresholds(FFfile.read(ffs[names[i]], names[i]), config, x, y, mask=mask, dark=dark,
-                                   flat_struct=flat)
-            except Exception:
-                thr = None
-            n_read += 1
-            if thr is not None:
-                tl.append(thr["t_lin"])
-        if not tl:
-            continue
-        t = np.median(np.array(tl), axis=0)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            raw = -2.5*np.log10(t/g_ref)
-        raw = raw[np.isfinite(raw) & (t > 0) & (g_ref > 0)]
-        if len(raw):
-            out[bi["i"]] = float(np.median(raw))
-    return out, n_read
+def timeBins(settings, night_dir):
+    """ (day0, [dict(i, t0, t1, tm, clear hours)]): the night's time bins (UTC) with clear time, or (None, []). """
+    with open(os.path.join(night_dir, "flux_time_intervals.json")) as f:
+        ti = [(dt.datetime.fromisoformat(a), dt.datetime.fromisoformat(b)) for a, b in json.load(f)["time_intervals"]]
+    if not ti:
+        return None, []
+    t_first = min(a for a, _ in ti)
+    day0 = dt.datetime(t_first.year, t_first.month, t_first.day)
+    step = dt.timedelta(minutes=settings.bin_minutes)
+    bins = []
+    for i in range(int(np.ceil(36*60/settings.bin_minutes))):
+        t0, t1 = day0 + step*i, day0 + step*(i + 1)
+        clear = sum(max(0.0, (min(t1, y) - max(t0, x)).total_seconds()) for x, y in ti)/3600.0
+        if clear > 0:
+            bins.append(dict(i=i, t0=t0, t1=t1, tm=t0 + (t1 - t0)/2, clear=clear))
+    return day0, bins
 
 
-def ingestNight(settings, station, night, night_dir):
-    """ Cells and sporadic speed samples for one station-night, as a dict of arrays + metadata. """
+def ingestNight(settings, station, night, night_dir, config=None):
+    """ Cells and sporadic speed samples for one station-night, as a dict of arrays + metadata.
+        config: RMS Config to use instead of the station's .config (a night unpacked from products/). """
     _rms(settings)
+    from . import thresholds
     import RMS.ConfigReader as cr
     from RMS.Astrometry.Conversions import datetime2JD, raDec2AltAz
     from RMS.Formats.FTPdetectinfo import readFTPdetectinfo
@@ -161,8 +128,8 @@ def ingestNight(settings, station, night, night_dir):
     from RMS.Routines.SolarLongitude import jd2SolLonSteyaert
     from Utils.ShowerAssociation import showerAssociation, heightModel
 
-    config_file = os.path.join(station.config_dir, ".config")
-    config = cr.loadConfigFromDirectory([config_file], [night_dir])
+    if config is None:
+        config = cr.loadConfigFromDirectory([os.path.join(station.config_dir, ".config")], [night_dir])
 
     pp = Platepar(); pp.read(os.path.join(night_dir, "platepar_cmn2010.cal"))
     smap, smap_d, smap_path = _sensitivityMap(settings, station, night_dir)
@@ -174,8 +141,6 @@ def ingestNight(settings, station, night, night_dir):
         ppf = json.load(f)
     zps = sorted((dt.datetime.strptime("_".join(k.split("_")[2:5]), "%Y%m%d_%H%M%S_%f"), v["mag_lev"])
                  for k, v in ppf.items() if v.get("auto_recalibrated"))
-    with open(os.path.join(night_dir, "flux_time_intervals.json")) as f:
-        ti = [(dt.datetime.fromisoformat(a), dt.datetime.fromisoformat(b)) for a, b in json.load(f)["time_intervals"]]
     with open(sorted(glob.glob(os.path.join(night_dir, "flux_col_areas_*.json")))[-1]) as f:
         col_areas = json.load(f)
     heights = np.array([float(k) for k in col_areas if k != "-1"])
@@ -204,23 +169,18 @@ def ingestNight(settings, station, night, night_dir):
         return j
 
     # Time bins over the night (UTC), with the clear hours of each
-    t_first = min(a for a, _ in ti) if ti else None
-    if t_first is None:
+    day0, bins = timeBins(settings, night_dir)
+    if not bins:
         return None
-    day0 = dt.datetime(t_first.year, t_first.month, t_first.day)
-    nb = int(np.ceil(36*60/settings.bin_minutes))
-    edges = [day0 + dt.timedelta(minutes=settings.bin_minutes*i) for i in range(nb + 1)]
-    bins = []
-    for i in range(nb):
-        t0, t1 = edges[i], edges[i + 1]
-        clear = sum(max(0.0, (min(t1, y) - max(t0, x)).total_seconds()) for x, y in ti)/3600.0
-        if clear > 0:
-            zb = [z for tt, z in zps if t0 <= tt < t1]
-            zp = float(np.median(zb)) if zb else (float(np.median([z for _, z in zps])) if zps else zp_ref)
-            tm = t0 + (t1 - t0)/2
-            bins.append(dict(i=i, t0=t0, t1=t1, tm=tm, clear=clear, zp=zp, jd=datetime2JD(tm)))
+    for bi in bins:
+        zb = [z for tt, z in zps if bi["t0"] <= tt < bi["t1"]]
+        bi["zp"] = float(np.median(zb)) if zb else (float(np.median([z for _, z in zps])) if zps else zp_ref)
+        bi["jd"] = datetime2JD(bi["tm"])
     bin_of = lambda t: int((t - day0).total_seconds()//(settings.bin_minutes*60))
-    noise, n_noise_ffs = noiseByBin(config, night_dir, smap, bins) if settings.noise_term else ({}, 0)
+    noise, n_noise_ffs = {}, 0
+    if settings.noise_term:
+        thr = thresholds.forNight(settings, station, config, night_dir, smap, day0, bins)
+        noise, n_noise_ffs = thresholds.noiseRaw(thr, smap, config), thr["n_read"]
 
     # Meteors: class, bin, peak pixel/elevation, angular speed
     rows = []
