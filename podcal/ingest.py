@@ -120,7 +120,7 @@ def ingestNight(settings, station, night, night_dir, config=None):
     """ Cells and sporadic speed samples for one station-night, as a dict of arrays + metadata.
         config: RMS Config to use instead of the station's .config (a night unpacked from products/). """
     _rms(settings)
-    from . import thresholds
+    from . import products, thresholds
     import RMS.ConfigReader as cr
     from RMS.Astrometry.Conversions import datetime2JD, raDec2AltAz
     from RMS.Formats.FTPdetectinfo import readFTPdetectinfo
@@ -262,9 +262,9 @@ def ingestNight(settings, station, night, night_dir, config=None):
         addCells(code, b, lm_by, A_by, k_by, counts)
 
     cells = {k: np.array(v) for k, v in out_cells.items()}
-    meta = dict(station=station.id, night=night, night_dir=night_dir, day0=day0.isoformat(),
+    meta = dict(station=station.id, night=night, night_dir=products.scrub(night_dir), day0=day0.isoformat(),
                 bin_minutes=settings.bin_minutes, F_scale=pp.F_scale, fwhm=fwhm, fps=FPS_DEFAULT,
-                map_path=smap_path, map_fit_date=smap_d.get("fit_date"), map_nights=smap_d.get("nights"),
+                map_path=products.scrub(smap_path), map_fit_date=smap_d.get("fit_date"), map_nights=smap_d.get("nights"),
                 showers={c: dict(n=int(sum(1 for r in rows if r["code"] == c))) for c in showers},
                 noise_c0=float(getattr(config, "flux_noise_c0", 2.5)), noise_ffs_read=n_noise_ffs,
                 noise_bins=int(sum(np.isfinite(v) for v in noise.values())), clear_bins=len(bins),
